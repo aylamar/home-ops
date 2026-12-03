@@ -33,5 +33,5 @@ spec:
   postBuild:
       substitute:
         APP: *app
-        VOLSYNC_CAPACITY: 32Gi
+        VOLSYNC_CAPACITY: 48Gi
         VOLSYNC_CACHE_CAPACITY: 24Gi

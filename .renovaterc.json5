@@ -7,6 +7,7 @@
     ':dependencyDashboard',
     ':disableRateLimiting',
     ':semanticCommits',
+    'helpers:pinGitHubActionDigests',
   ],
   dependencyDashboard: true,
   dependencyDashboardTitle: 'Renovate Dashboard 🤖',
@@ -112,6 +113,15 @@
         '/immich-server/',
         '/immich-machine-learning/',
       ],
+    },
+    {
+      description: [
+        'Talos 1.13 supports up to Kubernetes 1.36, lift once nodes are on Talos 1.14',
+      ],
+      matchPackageNames: [
+        'ghcr.io/siderolabs/kubelet',
+      ],
+      allowedVersions: '<1.37.0',
     },
     {
       matchUpdateTypes: [

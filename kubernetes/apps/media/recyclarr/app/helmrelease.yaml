@@ -11,6 +11,9 @@ spec:
     kind: OCIRepository
     name: app-template
     namespace: flux-system
+  dependsOn:
+    - name: rook-ceph-cluster
+      namespace: rook-ceph
   maxHistory: 2
   install:
     remediation:
@@ -25,37 +28,92 @@ spec:
   uninstall:
     keepHistory: false
   values:
-    restartPolicy: OnFailure
+    # The image runs as 1000:1000, matching upstream's chart.
+    defaultPodOptions:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile: { type: RuntimeDefault }
     controllers:
       recyclarr:
-        type: cronjob
-        cronjob:
-          schedule: '@daily'
-          ttlSecondsAfterFinished: 86400
+        # One server owns the state volume, so stop the old pod before starting the new one.
+        strategy: Recreate
+        annotations:
+          # The server reads its config only at startup.
+          reloader.stakater.com/auto: "true"
         containers:
           app:
             image:
               repository: ghcr.io/recyclarr/recyclarr
-              tag: 8.8.1@sha256:3e9c41b9ec29bbf65fe846864058730d321a21f7695d8c0d9437b73e34d50ad9
+              tag: 9.0.0@sha256:4973d11b18b5ef09fb226f4161eecb16434ff7e6b43c56d50fceb52fb22c66c7
+            env:
+              TZ: America/Chicago
+              RECYCLARR_DATA_DIR: /data
+              RECYCLARR_STATE_DIR: /state
             envFrom:
+              - secretRef:
+                  name: recyclarr-secret
               - secretRef:
                   name: radarr-secret
               - secretRef:
                   name: sonarr-secret
+            probes:
+              liveness:
+                enabled: true
+                custom: true
+                spec:
+                  httpGet:
+                    path: /livez
+                    port: &management 7983
+              readiness:
+                enabled: true
+                custom: true
+                spec:
+                  httpGet:
+                    path: /readyz
+                    port: *management
+                  periodSeconds: 5
+              startup:
+                # The first start clones the TRaSH Guides before the server listens: allow 5 minutes.
+                enabled: true
+                custom: true
+                spec:
+                  httpGet:
+                    path: /livez
+                    port: *management
+                  periodSeconds: 2
+                  failureThreshold: 150
+            securityContext:
+              allowPrivilegeEscalation: false
+              readOnlyRootFilesystem: true
+              capabilities: { drop: ["ALL"] }
             resources:
               requests:
                 cpu: 10m
                 memory: 250Mi
               limits:
                 memory: 500Mi
-            command:
-              - /app/recyclarr/recyclarr
-            args:
-              - sync
     service:
       app:
-        enabled: false
         controller: *app
+        ports:
+          http:
+            port: 7982
+          management:
+            port: *management
+    serviceMonitor:
+      app:
+        service:
+          identifier: app
+        endpoints:
+          - port: management
+            scheme: http
+            path: /metrics
+            interval: 1m
+            scrapeTimeout: 10s
     persistence:
       config:
         enabled: true
@@ -64,3 +122,17 @@ spec:
         globalMounts:
           - path: /config/recyclarr.yml
             subPath: recyclarr.yml
+            readOnly: true
+          - path: /config/settings.yml
+            subPath: settings.yml
+            readOnly: true
+      state:
+        existingClaim: *app
+        globalMounts:
+          - path: /state
+      data:
+        type: emptyDir
+        globalMounts:
+          - path: /data
+      tmp:
+        type: emptyDir

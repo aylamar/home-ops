@@ -65,7 +65,14 @@ These steps assume Linux, macOS or WSL. On Windows, use WSL.
     mise run talos:gen-talosconfig
     ```
 
-`KUBECONFIG` and `TALOSCONFIG` are set by mise, so run commands from inside the repository.
+mise sets `KUBECONFIG` and `TALOSCONFIG` to the repository's files. `mise run …` tasks always get them. Plain
+`talosctl`, `kubectl` and `flux` only get them when mise is activated in your shell and you're inside the repository.
+Otherwise `talosctl` falls back to `~/.talos/config` and fails with `failed to determine endpoints`. For a one-off
+without activation, use `mise exec -- talosctl …`.
+
+> [!TIP]
+> **WSL:** the repository lives on the Windows drive, so git in WSL refuses it ("dubious ownership") until you allow it:
+> `git config --global --add safe.directory /mnt/d/Documents/Projects/home-ops`
 
 ## 🏗️ Building the cluster
 
@@ -163,7 +170,8 @@ mise run talos:apply-node rhea-01 --dry-run    # diff against the running node, 
 mise run talos:apply-node rhea-01              # apply; the dry run tells you if it will reboot
 ```
 
-- Apply one node at a time, and wait for it to be `Ready` before moving on to the next.
+- Apply one node at a time, and wait for it to be `Ready` before moving on to the next. If the dry run says
+  **with a reboot**, follow [Rebooting a node safely](#rebooting-a-node-safely).
 - `talos:render <node>` prints the full config.
 - `talos:apply-cluster` applies to all nodes in order, and accepts the same flags (e.g. `--dry-run`).
 - Extra arguments go straight to `talosctl apply-config`, e.g. `--mode=no-reboot` or `--mode=staged`.
@@ -173,11 +181,49 @@ mise run talos:apply-node rhea-01              # apply; the dry run tells you if
 > After changing `prometheusOperatorVersion`, run `mise run talos:upgrade-k8s`, even at the same Kubernetes version,
 > to sync them.
 
+### Rebooting a node safely
+
+Every node runs a control plane, an etcd member, a Ceph monitor and the only Ceph OSD on that node. A reboot from a
+config change or an upgrade is safe one node at a time, as long as the other two are healthy.
+
+1. Check that the cluster is healthy:
+
+    ```sh
+    kubectl get nodes                                                          # all Ready
+    talosctl --nodes 192.168.10.51,192.168.10.52,192.168.10.53 etcd status     # same raft index, no errors
+    kubectl -n rook-ceph exec deploy/rook-ceph-tools -- ceph status            # 3 mons in quorum, 3 OSDs up, all PGs active+clean
+    ```
+
+2. Stop Ceph from rebalancing data while the node's OSD is down:
+
+    ```sh
+    kubectl -n rook-ceph exec deploy/rook-ceph-tools -- ceph osd set noout
+    ```
+
+3. Apply the change, or run the upgrade, for that one node.
+4. Wait for the node to come back. Talos takes a moment to start the reboot after the apply returns, and the node can
+   still show `Ready` in between. So confirm the reboot happened first: the uptime from
+   `talosctl --nodes <ip> read /proc/uptime` drops to a few seconds. Then wait for `Ready` and all PGs `active+clean`.
+5. Clear the flag and the records of pods the shutdown terminated (their replacements are already running), then
+   confirm the node has no remaining diff:
+
+    ```sh
+    kubectl -n rook-ceph exec deploy/rook-ceph-tools -- ceph osd unset noout
+    kubectl delete pods -A --field-selector spec.nodeName=<node>,status.phase=Failed
+    mise run talos:apply-node <node> --dry-run                                 # "No changes."
+    ```
+
+Expected while it reboots:
+- If the node holds the VIP (`192.168.10.100`), the API drops for a few seconds.
+- If the node is the etcd leader, leadership moves to another node.
+- Ceph shows degraded PGs and catches up in under a minute.
+- Rook may briefly start a `rook-ceph-mon-*-canary` pod. It's a scheduling probe, not a monitor failover.
+
 ### Upgrading Talos
 
 1. Bump `talosVersion` in [`talos/cluster.yaml`](../talos/cluster.yaml). Renovate opens PRs for this.
 2. Keep the pinned `talosctl` in [`.mise.toml`](../.mise.toml) at the same minor or one ahead.
-3. Upgrade one node at a time:
+3. Upgrade one node at a time, following [Rebooting a node safely](#rebooting-a-node-safely):
 
     ```sh
     mise run talos:upgrade-node rhea-01

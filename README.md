@@ -19,14 +19,16 @@ My Kubernetes cluster is deployed with [Talos](https://www.talos.dev). This is a
 
 This repo is cluster is originally based off of [onedr0p/cluster-template](https://github.com/onedr0p/cluster-template) if you want to follow along with some of the practices I use here.
 
+To build, rebuild or maintain the cluster, see [docs/deploy.md](./docs/deploy.md).
+
 ### Core Components
 
 - [cert-manager](https://github.com/cert-manager/cert-manager): Creates SSL certificates for services in my cluster.
 - [cilium](https://github.com/cilium/cilium): Internal Kubernetes container networking interface.
-- [cloudflared](https://github.com/cloudflare/cloudflared): Enables Cloudflare secure access to certain ingresses.
-- [external-dns](https://github.com/kubernetes-sigs/external-dns): Automatically syncs ingress DNS records to a DNS provider.
+- [cloudflared](https://github.com/cloudflare/cloudflared): Enables Cloudflare secure access to certain routes.
+- [envoy-gateway](https://github.com/envoyproxy/gateway): Gateway API implementation serving the internal and external gateways.
+- [external-dns](https://github.com/kubernetes-sigs/external-dns): Automatically syncs route DNS records to Cloudflare and UniFi.
 - [external-secrets](https://github.com/external-secrets/external-secrets): Managed Kubernetes secrets using [1Password Connect](https://github.com/1Password/connect).
-- [ingress-nginx](https://github.com/kubernetes/ingress-nginx): Kubernetes ingress controller using NGINX as a reverse proxy and load balancer.
 - [rook](https://github.com/rook/rook): Distributed block storage for peristent storage.
 - [spegel](https://github.com/spegel-org/spegel): Stateless cluster local OCI registry mirror.
 - [volsync](https://github.com/backube/volsync): Backup and automated recovery of persistent volume claims.
@@ -39,15 +41,26 @@ Flux will recursively search the `kubernetes/apps` folder until it finds the mos
 
 [Renovate](https://github.com/renovatebot/renovate) watches my **entire** repository looking for dependency updates, when they are found a PR is automatically created. When some PRs are merged Flux applies the changes to my cluster.
 
+### Secrets
+
+No secrets are committed to this repository, encrypted or otherwise. Everything lives in [1Password](https://1password.com/) and is read into the cluster by [External Secrets](https://external-secrets.io/) through 1Password Connect. During bootstrap, the few secrets needed before External Secrets is running are injected with the [1Password CLI](https://developer.1password.com/docs/cli/) (`op inject`). Talos machine secrets are also stored in 1Password and only read when a node config is rendered.
+
+### Tooling
+
+Tools and tasks are managed with [mise](https://mise.jdx.dev/). Only `talosctl` is pinned, and everything else tracks the latest release. Run `mise tasks` to list the tasks, e.g. `mise run reconcile` or `mise run talos:apply-node rhea-01 --dry-run`. Talos configs are rendered with `talosctl gen config` from [`talos/`](./talos/), so no generated config is kept in git.
+
 ### Directories
-This Git repository contains the following directories under kubernetes.
 
 ```sh
+📁 .mise           # mise tasks (talos:*, bootstrap:*)
+📁 bootstrap       # Helmfile for core charts and 1Password-backed bootstrap secrets
+📁 docs            # Deployment and operations runbook
 📁 kubernetes      # Kubernetes cluster defined as code
 ├─📁 apps          # Apps deployed into my cluster grouped by namespace
-├─📁 bootstrap     # Flux installation
+├─📁 components    # Reusable Kustomize components (common namespace config, volsync)
 └─📁 flux          # Main Flux configuration of repository
-└─📁 templates     # Templates used by multiple apps
+📁 scripts         # Bootstrap and Talos config rendering scripts
+📁 talos           # Talos cluster settings, per-node config and patches
 ```
 
 ## <img src="https://fonts.gstatic.com/s/e/notoemoji/latest/2699_fe0f/512.gif" alt="⚙" width="20" height="20"> Hardware

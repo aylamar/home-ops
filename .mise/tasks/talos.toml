@@ -1,0 +1,114 @@
+# Talos tasks. Config is rendered by scripts/render-talos-config.sh from talos/cluster.yaml,
+# talos/patches and talos/nodes, with secrets from the 1Password document `talos`.
+# Node names are the file names in talos/nodes (e.g. rhea-01); the node IP is read from its LinkConfig.
+#
+# Scripts here are rendered by mise's template engine first: avoid "{{", "{%" and "{#" in bash.
+
+["talos:render"]
+description = "Print the rendered Talos machine config for a node"
+shell = "bash -euo pipefail -c"
+usage = 'arg "<node>" help="Node name, e.g. rhea-01"'
+run = 'bash "$SCRIPTS_DIR/render-talos-config.sh" "$usage_node"'
+
+["talos:apply-node"]
+description = "Apply Talos config to a node (pass --dry-run to preview the diff)"
+shell = "bash -euo pipefail -c"
+usage = '''
+arg "<node>" help="Node name, e.g. rhea-01"
+arg "[args]" var=#true help="Extra arguments for talosctl apply-config, e.g. --dry-run or --mode=no-reboot"
+'''
+run = '''
+eval "args=(${usage_args:-})"
+ip="$(yq -r 'select(.kind == "LinkConfig") | .addresses[0].address | sub("/.*$", "")' "$TALOS_DIR/nodes/$usage_node.yaml")"
+bash "$SCRIPTS_DIR/render-talos-config.sh" "$usage_node" | talosctl --nodes "$ip" apply-config --file /dev/stdin "${args[@]}"
+'''
+
+["talos:apply-cluster"]
+description = "Apply Talos config to every node, one at a time"
+shell = "bash -euo pipefail -c"
+usage = 'arg "[args]" var=#true help="Extra arguments for talosctl apply-config"'
+run = '''
+eval "args=(${usage_args:-})"
+for f in "$TALOS_DIR"/nodes/*.yaml; do
+    mise run talos:apply-node "$(basename "$f" .yaml)" "${args[@]}"
+done
+'''
+
+["talos:upgrade-node"]
+description = "Upgrade Talos on a node to talosVersion in talos/cluster.yaml"
+shell = "bash -euo pipefail -c"
+usage = 'arg "<node>" help="Node name, e.g. rhea-01"'
+confirm = "Upgrade Talos on {{usage.node}}?"
+run = '''
+ip="$(yq -r 'select(.kind == "LinkConfig") | .addresses[0].address | sub("/.*$", "")' "$TALOS_DIR/nodes/$usage_node.yaml")"
+image="$(yq -r '.installerImage + ":" + .talosVersion' "$TALOS_DIR/cluster.yaml")"
+talosctl --nodes "$ip" upgrade --image "$image" --timeout 10m
+'''
+
+["talos:upgrade-k8s"]
+description = "Upgrade Kubernetes to kubernetesVersion in talos/cluster.yaml"
+shell = "bash -euo pipefail -c"
+confirm = "Upgrade Kubernetes on the cluster?"
+run = '''
+first="$(ls "$TALOS_DIR"/nodes/*.yaml | head -n1)"
+ip="$(yq -r 'select(.kind == "LinkConfig") | .addresses[0].address | sub("/.*$", "")' "$first")"
+talosctl --nodes "$ip" upgrade-k8s --to "$(yq -r '.kubernetesVersion' "$TALOS_DIR/cluster.yaml")"
+'''
+
+["talos:reset"]
+description = "Reset every node back to maintenance mode (destroys the cluster)"
+shell = "bash -euo pipefail -c"
+confirm = "This will destroy your cluster and reset the nodes back to maintenance mode. Continue?"
+run = '''
+for f in "$TALOS_DIR"/nodes/*.yaml; do
+    ip="$(yq -r 'select(.kind == "LinkConfig") | .addresses[0].address | sub("/.*$", "")' "$f")"
+    talosctl --nodes "$ip" reset --reboot --graceful=false --wait=false \
+        --system-labels-to-wipe STATE --system-labels-to-wipe EPHEMERAL \
+        --user-disks-to-wipe /dev/nvme0n1
+done
+'''
+
+["talos:gen-talosconfig"]
+description = "Write talosconfig from the Talos secrets in 1Password"
+shell = "bash -euo pipefail -c"
+run = '''
+name="$(yq -r '.clusterName' "$TALOS_DIR/cluster.yaml")"
+endpoint="$(yq -r '.endpoint' "$TALOS_DIR/cluster.yaml")"
+ips=()
+for f in "$TALOS_DIR"/nodes/*.yaml; do
+    ips+=("$(yq -r 'select(.kind == "LinkConfig") | .addresses[0].address | sub("/.*$", "")' "$f")")
+done
+mkdir -p "$(dirname "$TALOSCONFIG")"
+talosctl gen config "$name" "$endpoint" --with-secrets <(op document get talos --vault Kubernetes) \
+    --output-types talosconfig --output "$TALOSCONFIG" --force
+talosctl config endpoint "${ips[@]}"
+talosctl config node "${ips[@]}"
+'''
+
+["talos:gen-secrets"]
+description = "Create a new Talos secrets bundle in 1Password (new clusters only)"
+shell = "bash -euo pipefail -c"
+confirm = "Create a new Talos secrets bundle in 1Password? It will not match any existing cluster."
+run = '''
+op whoami >/dev/null
+if op document get talos --vault Kubernetes >/dev/null 2>&1; then
+    echo "The 1Password document 'talos' already exists in the Kubernetes vault; delete or rename it first" >&2
+    exit 1
+fi
+talosctl gen secrets --output-file /dev/stdout | op document create - --vault Kubernetes --title talos --file-name talsecret.yaml
+'''
+
+["talos:validate"]
+description = "Render and validate every node's config with a throwaway secrets bundle (no 1Password needed)"
+shell = "bash -euo pipefail -c"
+run = '''
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+talosctl gen secrets --output-file "$tmp/secrets.yaml"
+for f in "$TALOS_DIR"/nodes/*.yaml; do
+    node="$(basename "$f" .yaml)"
+    bash "$SCRIPTS_DIR/render-talos-config.sh" "$node" "$tmp/secrets.yaml" |
+        talosctl validate --mode metal --config /dev/stdin
+    echo "$node: valid"
+done
+'''

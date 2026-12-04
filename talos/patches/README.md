@@ -1,15 +1,27 @@
 # Talos Patching
 
-This directory contains Kustomization patches that are added to the talhelper configuration file.
+Patches in this directory are applied by `talosctl gen config` when
+[`scripts/render-talos-config.sh`](../../scripts/render-talos-config.sh) renders a node's machine config.
 
-<https://www.talos.dev/v1.7/talos-guides/configuration/patching/>
+<https://docs.siderolabs.com/talos/v1.13/configure-your-talos-cluster/system-configuration/patching>
 
 ## Patch Directories
 
-Under this `patches` directory, there are several sub-directories that can contain patches that are added to the talhelper configuration file.
-Each directory is optional and therefore might not created by default.
+- `global/`: patches applied to every node
+- `controller/`: patches applied to control plane nodes
+- `worker/`: patches applied to worker nodes (optional, create it when adding the first worker)
 
-- `global/`: patches that are applied to both the controller and worker configurations
-- `controller/`: patches that are applied to the controller configurations
-- `worker/`: patches that are applied to the worker configurations
-- `${node-hostname}/`: patches that are applied to the node with the specified name
+Node-specific config (hostname, network, install disk) lives in [`../nodes/<node>.yaml`](../nodes/), not here.
+
+## Variables
+
+String values can reference any key in [`../cluster.yaml`](../cluster.yaml) as `${key}`, for example
+`${prometheusOperatorVersion}`. Unknown keys fail the render. Keys are never substituted, so use Talos's
+`$patch: delete` directive as-is.
+
+## Checking a change
+
+```sh
+mise run talos:validate                    # render + validate every node with throwaway secrets
+mise run talos:apply-node rhea-01 --dry-run  # show the diff against the running node
+```

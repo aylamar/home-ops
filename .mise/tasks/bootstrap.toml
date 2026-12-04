@@ -1,0 +1,49 @@
+# Bootstrap tasks: take freshly installed Talos nodes to a cluster that Flux manages.
+#   1. mise run bootstrap:talos   apply configs, bootstrap etcd, fetch kubeconfig
+#   2. mise run bootstrap:apps    seed secrets from 1Password, install core charts and Flux
+#
+# Scripts here are rendered by mise's template engine first: avoid "{{", "{%" and "{#" in bash.
+
+["bootstrap:talos"]
+description = "Bootstrap the Talos cluster"
+shell = "bash -euo pipefail -c"
+confirm = "Bootstrap the Talos cluster?"
+run = '''
+op whoami >/dev/null
+[[ -f "$TALOSCONFIG" ]] || mise run talos:gen-talosconfig
+
+ips=()
+for f in "$TALOS_DIR"/nodes/*.yaml; do
+    node="$(basename "$f" .yaml)"
+    ips+=("$(yq -r 'select(.kind == "LinkConfig") | .addresses[0].address | sub("/.*$", "")' "$f")")
+    # Nodes in maintenance mode accept --insecure; configured nodes reject it with "certificate required"
+    if ! out="$(mise run talos:apply-node "$node" --insecure 2>&1)"; then
+        if [[ "$out" == *"certificate required"* ]]; then
+            echo "$node: already configured, skipping"
+            continue
+        fi
+        echo "$out" >&2
+        exit 1
+    fi
+    echo "$node: config applied"
+done
+
+until out="$(talosctl --nodes "${ips[0]}" bootstrap 2>&1)" || [[ "$out" == *"AlreadyExists"* ]]; do
+    echo "Waiting for etcd bootstrap on ${ips[0]}, retrying in 10 seconds..."
+    sleep 10
+done
+
+until talosctl --nodes "${ips[0]}" kubeconfig "$ROOT_DIR" --force; do
+    echo "Waiting for kubeconfig, retrying in 10 seconds..."
+    sleep 10
+done
+'''
+
+["bootstrap:apps"]
+description = "Bootstrap apps into the Talos cluster"
+shell = "bash -euo pipefail -c"
+run = '''
+op whoami >/dev/null
+[[ -f "$KUBECONFIG" ]] || { echo "No kubeconfig at $KUBECONFIG, run 'mise run bootstrap:talos' first" >&2; exit 1; }
+bash "$SCRIPTS_DIR/bootstrap-apps.sh"
+'''

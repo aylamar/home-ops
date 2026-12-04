@@ -14,6 +14,9 @@ repositories:
   - name: jetstack
     url: https://charts.jetstack.io
 
+  - name: external-secrets
+    url: https://charts.external-secrets.io
+
 releases:
   - name: cilium
     namespace: kube-system
@@ -35,12 +38,24 @@ releases:
     values: ['{{ requiredEnv "ROOT_DIR" }}/kubernetes/apps/cert-manager/cert-manager/app/helm/values.yaml']
     needs: ['kube-system/coredns']
 
+  # Installed before Flux so the ExternalSecret CRDs exist when Flux applies
+  # kubernetes/components/common (cluster-secrets) to every namespace.
+  # Values beyond installCRDs live inline in the Flux HelmRelease, which takes over on first reconcile.
+  - name: external-secrets
+    namespace: external-secrets
+    chart: external-secrets/external-secrets
+    version: 2.15.0
+    set:
+      - name: installCRDs
+        value: "true"
+    needs: ['cert-manager/cert-manager']
+
   - name: flux-operator
     namespace: flux-system
     chart: oci://ghcr.io/controlplaneio-fluxcd/charts/flux-operator
     version: 0.64.0
     values: ['{{ requiredEnv "ROOT_DIR" }}/kubernetes/apps/flux-system/flux-operator/app/helm/values.yaml']
-    needs: ['cert-manager/cert-manager']
+    needs: ['external-secrets/external-secrets']
 
   - name: flux-instance
     namespace: flux-system

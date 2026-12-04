@@ -1,398 +1,278 @@
-# ⛵ Cluster Template
+# 🚀 Deploying and Operating the Cluster
 
-Welcome to my opinionated and extensible template for deploying a single Kubernetes cluster. The goal of this project is to make it easier for people interested in using Kubernetes to deploy a cluster at home on bare-metal or VMs. This template closely mirrors my personal [home-ops](https://github.com/onedr0p/home-ops) repository.
+How to build, rebuild and maintain this cluster: three Talos Linux control plane nodes (`rhea-01`–`rhea-03`)
+managed by [Flux](https://github.com/fluxcd/flux2), with every secret stored in 1Password.
 
-At a high level this project makes use of [makejinja](https://github.com/mirkolenz/makejinja) to read in configuration files ([cluster.yaml](./cluster.sample.yaml) & [nodes.yaml](./nodes.sample.yaml)). Makejinja will render out templates that will allow you to install a Kubernetes cluster with the features mentioned below.
+- **Talos config** is rendered by `talosctl` from [`talos/`](../talos/). There is no talhelper and no generated config in git.
+- **Secrets** live in the 1Password **Kubernetes** vault. Nothing secret is committed, not even encrypted.
+  In the cluster, [External Secrets](https://external-secrets.io) reads them through 1Password Connect.
+- **Tasks** are [mise](https://mise.jdx.dev) tasks. Run `mise tasks` to list them.
 
-## ✨ Features
+## 🗺️ How it fits together
 
-A Kubernetes cluster deployed on-top of [Talos Linux](https://github.com/siderolabs/talos) with an opinionated implementation of [Flux](https://github.com/fluxcd/flux2) using [GitHub](https://github.com/) as the Git provider, [sops](https://github.com/getsops/sops) to manage secrets and [cloudflared](https://github.com/cloudflare/cloudflared) to access applications external to your local network.
+| Path | What it holds |
+|---|---|
+| [`talos/cluster.yaml`](../talos/cluster.yaml) | Cluster name, API endpoint, installer image, Talos/Kubernetes versions |
+| [`talos/nodes/`](../talos/nodes/) | One file per node: install disk, hostname, NIC (by MAC), static IP, VIP |
+| [`talos/patches/`](../talos/patches/) | Machine config patches for all nodes (`global/`) and control planes (`controller/`) |
+| [`scripts/render-talos-config.sh`](../scripts/render-talos-config.sh) | Renders a node's machine config with `talosctl gen config` |
+| [`bootstrap/`](../bootstrap/) | Helmfile for the core charts, and `op://` Secret templates seeded before Flux starts |
+| [`kubernetes/`](../kubernetes/) | Everything Flux manages |
+| [`.mise/tasks/`](../.mise/tasks/) | `talos:*` and `bootstrap:*` tasks |
 
-- **Required:** Some knowledge of [Containers](https://opencontainers.org/), [YAML](https://yaml.org/), [Git](https://git-scm.com/), and a **Cloudflare account** with a **domain**.
-- **Included components:** [flux](https://github.com/fluxcd/flux2), [cilium](https://github.com/cilium/cilium), [cert-manager](https://github.com/cert-manager/cert-manager), [spegel](https://github.com/spegel-org/spegel), [reloader](https://github.com/stakater/Reloader), [ingress-nginx](https://github.com/kubernetes/ingress-nginx/), [external-dns](https://github.com/kubernetes-sigs/external-dns) and [cloudflared](https://github.com/cloudflare/cloudflared).
+### Secrets in 1Password
 
-**Other features include:**
+Every item lives in the **Kubernetes** vault. ExternalSecrets read items by title, and each field label becomes a key.
 
-- Dev env managed w/ [mise](https://mise.jdx.dev/)
-- Workflow automation w/ [GitHub Actions](https://github.com/features/actions)
-- Dependency automation w/ [Renovate](https://www.mend.io/renovate)
-- Flux `HelmRelease` and `Kustomization` diffs w/ [flux-local](https://github.com/allenporter/flux-local)
+| Item | Used for |
+|---|---|
+| `talos` (Document) | Talos secrets bundle (cluster CA, etcd CA, tokens, …). Required to render or apply any node config. |
+| `1password` | `OP_CONNECT_CREDENTIALS_JSON`, `OP_CONNECT_TOKEN`: lets 1Password Connect and ESO reach the vault |
+| `cluster` | `SECRET_DOMAIN`, substituted into manifests by Flux as `${SECRET_DOMAIN}` |
+| `cloudflare` | Tunnel ID and credentials, plus API tokens for cert-manager and external-dns |
+| `flux` | `FLUX_GITHUB_WEBHOOK_TOKEN` |
+| one item per app | App secrets, e.g. `immich`, `cloudnative-pg` |
 
-Does this sound cool to you? If so, continue to read on.
-
-## 🚀 Let's Go!
-
-There are **5 stages** outlined below for completing this project, make sure you follow the stages in order.
-
-### Stage 1: Machine Preparation
+During bootstrap, `op inject` seeds the 1Password Connect credentials and `cluster-secrets` from
+[`bootstrap/secrets/`](../bootstrap/secrets/), because Flux and ESO need them before ESO is running.
+After that, ESO takes over those Secrets like any other.
 
 > [!IMPORTANT]
-> If you have **3 or more nodes** it is recommended to make 3 of them controller nodes for a highly available control plane. This project configures **all nodes** to be able to run workloads. **Worker nodes** are therefore **optional**.
->
-> **Minimum system requirements**
-> | Role    | Cores    | Memory        | System Disk               |
-> |---------|----------|---------------|---------------------------|
-> | Control/Worker | 4 | 16GB | 256GB SSD/NVMe |
+> The `talos` document is the one secret you can't recreate. Without it you can't manage the running nodes.
+> Keep an offline copy, e.g. a 1Password emergency kit plus an export of that document.
 
-1. Head over to the [Talos Linux Image Factory](https://factory.talos.dev) and follow the instructions. Be sure to only choose the **bare-minimum system extensions** as some might require additional configuration and prevent Talos from booting without it. You can always add system extensions after Talos is installed and working.
+## 💻 Workstation
 
-2. This will eventually lead you to download a Talos Linux ISO (or for SBCs a RAW) image. Make sure to note the **schematic ID** you will need this later on.
+These steps assume Linux, macOS or WSL. On Windows, use WSL.
 
-3. Flash the Talos ISO or RAW image to a USB drive and boot from it on your nodes.
-
-4. Verify with `nmap` that your nodes are available on the network. (Replace `192.168.1.0/24` with the network your nodes are on.)
-
-    ```sh
-    nmap -Pn -n -p 50000 192.168.1.0/24 -vv | grep 'Discovered'
-    ```
-
-### Stage 2: Local Workstation
-
-> [!TIP]
-> It is recommended to set the visibility of your repository to `Public` so you can easily request help if you get stuck.
-
-1. Create a new repository by clicking the green `Use this template` button at the top of this page, then clone the new repo you just created and `cd` into it. Alternatively you can us the [GitHub CLI](https://cli.github.com/) ...
-
-    ```sh
-    export REPONAME="home-ops"
-    gh repo create $REPONAME --template onedr0p/cluster-template --disable-wiki --public --clone && cd $REPONAME
-    ```
-
-2. **Install** and **activate** [mise](https://mise.jdx.dev/) following the instructions for your workstation [here](https://mise.jdx.dev/getting-started.html).
-
-3. Use `mise` to install the **required** CLI tools:
-
-   📍 _If `mise` is having trouble compiling Python, try running `mise settings python.compile=0` and try these commands again_
+1. Install and activate [mise](https://mise.jdx.dev/getting-started.html) (e.g. `brew install mise`, then add
+   `eval "$(mise activate zsh)"` to your shell rc).
+2. Install the [1Password CLI](https://developer.1password.com/docs/cli/get-started/) and sign in (`op whoami` should work).
+   - **WSL:** use the Windows CLI so it unlocks through the desktop app:
+     `ln -s "/mnt/c/Users/<you>/AppData/Local/Microsoft/WinGet/Packages/AgileBits.1Password.CLI_Microsoft.Winget.Source_8wekyb3d8bbwe/op.exe" ~/.local/bin/op`
+3. Install the tools:
 
     ```sh
     mise trust && mise install && mise run deps
     ```
 
-### Stage 3: Cloudflare configuration
+    Only `talosctl` is pinned in [`.mise.toml`](../.mise.toml), since it renders and applies the machine config.
+    Everything else tracks `latest`.
 
-> [!WARNING]
-> If any of the commands fail with `command not found` or `unknown command` it means `mise` is either not install or configured incorrectly.
+4. Write a `talosconfig` (it goes to `talos/clusterconfig/talosconfig`, which is gitignored):
 
-1. Create a Cloudflare API token for use with cloudflared and external-dns by reviewing the official [documentation](https://developers.cloudflare.com/fundamentals/api/get-started/create-token/) and following the instructions below.
+    ```sh
+    mise run talos:gen-talosconfig
+    ```
 
-   - Click the blue `Use template` button for the `Edit zone DNS` template.
-   - Name your token `kubernetes`
-   - Under `Permissions`, click `+ Add More` and add permissions `Zone - DNS - Edit` and `Account - Cloudflare Tunnel - Read`
-   - Limit the permissions to a specific account and/or zone resources and then click `Continue to Summary` and then `Create Token`.
-   - **Save this token somewhere safe**, you will need it later on.
+`KUBECONFIG` and `TALOSCONFIG` are set by mise, so run commands from inside the repository.
 
-2. Create the Cloudflare Tunnel:
+## 🏗️ Building the cluster
+
+Use this both for a brand-new cluster and for rebuilding this one. For a rebuild, the 1Password items already
+exist, so skip the steps marked **new cluster only**.
+
+### 1. Prepare the machines
+
+1. In the [Talos Image Factory](https://factory.talos.dev), build a schematic with only the system extensions you need.
+   Put the installer image (`factory.talos.dev/installer/<schematic-id>`) in `installerImage` in
+   [`talos/cluster.yaml`](../talos/cluster.yaml).
+2. Download the ISO for the `talosVersion` in `cluster.yaml`, flash it, and boot each node from it. Nodes then wait
+   in maintenance mode.
+3. Check that the nodes are reachable on the Talos API port:
+
+    ```sh
+    nmap -Pn -n -p 50000 192.168.10.0/24 -vv | grep 'Discovered'
+    ```
+
+4. For each node, make sure [`talos/nodes/<node>.yaml`](../talos/nodes/) has the right MAC address, IP and install disk.
+   To find them on a node in maintenance mode:
+
+    ```sh
+    talosctl get links --insecure --nodes <ip>
+    talosctl get disks --insecure --nodes <ip>
+    ```
+
+### 2. Cloudflare (new cluster only)
+
+1. Create an API token from the **Edit zone DNS** template, adding `Account - Cloudflare Tunnel - Read`. cert-manager
+   and external-dns each have their own token field in the `cloudflare` item, so you can create two scoped tokens.
+2. Create the tunnel:
 
     ```sh
     cloudflared tunnel login
     cloudflared tunnel create --credentials-file cloudflare-tunnel.json kubernetes
     ```
 
-### Stage 4: Cluster configuration
+3. Fill in the `cloudflare` item: `CLOUDFLARE_TUNNEL_ID`, `CLOUDFLARE_TUNNEL_CREDENTIALS_JSON` (the contents of
+   `cloudflare-tunnel.json`), `CLOUDFLARE_CERT_MANAGER_API_TOKEN` and `CLOUDFLARE_EXTERNAL_DNS_API_TOKEN`. Then delete
+   `cloudflare-tunnel.json`.
 
-1. Generate the config files from the sample files:
+### 3. 1Password (new cluster only)
 
-    ```sh
-    task init
-    ```
-
-2. Fill out `cluster.yaml` and `nodes.yaml` configuration files using the comments in those file as a guide.
-
-3. Template out the kubernetes and talos configuration files, if any issues come up be sure to read the error and adjust your config files accordingly.
-
-    ```sh
-    task configure
-    ```
-
-4. Push your changes to git:
-
-   📍 _**Verify** all the `./kubernetes/**/*.sops.*` files are **encrypted** with SOPS_
+1. Create the `1password`, `cluster` and `flux` items described [above](#secrets-in-1password). The Connect
+   credentials file and token come from a [1Password Connect server](https://developer.1password.com/docs/connect/get-started/)
+   created with access to the Kubernetes vault.
+2. Create the Talos secrets bundle:
 
     ```sh
-    git add -A
-    git commit -m "chore: initial commit :rocket:"
-    git push
+    mise run talos:gen-secrets
     ```
 
-> [!TIP]
-> Using a **private repository**? Make sure to paste the public key from `github-deploy.key.pub` into the deploy keys section of your GitHub repository settings. This will make sure Flux has read/write access to your repository.
+    This refuses to run if a `talos` document already exists. **Never replace it for a running cluster.**
 
-### Stage 5: Bootstrap Talos, Kubernetes, and Flux
+### 4. Bootstrap Talos
 
-> [!WARNING]
-> It might take a while for the cluster to be setup (10+ minutes is normal). During which time you will see a variety of error messages like: "couldn't get current server API group list," "error: no matching resources found", etc. 'Ready' will remain "False" as no CNI is deployed yet. **This is a normal.** If this step gets interrupted, e.g. by pressing <kbd>Ctrl</kbd> + <kbd>C</kbd>, you likely will need to [reset the cluster](#-reset) before trying again
+```sh
+mise run bootstrap:talos
+```
 
-1. Install Talos:
+This applies the rendered config to every node (`--insecure`, skipping nodes that are already configured), bootstraps
+etcd on the first node, and writes `kubeconfig` to the repository root. It can take several minutes. Nodes report
+`Ready=False` until the CNI is installed in the next step, and that's expected.
+
+### 5. Bootstrap apps
+
+```sh
+mise run bootstrap:apps
+```
+
+This creates the namespaces and seeds the 1Password Connect and `cluster-secrets` Secrets with `op inject`. It then
+installs cilium → coredns → cert-manager → external-secrets → flux-operator → flux-instance with
+[`bootstrap/helmfile.yaml`](../bootstrap/helmfile.yaml), and Flux takes over from there. Watch the rollout:
+
+```sh
+kubectl get pods --all-namespaces --watch
+flux get ks -A
+```
+
+Errors such as "couldn't get current server API group list" and "no matching resources found" are normal while things
+come up, as are short failures in Kustomizations that wait on `external-secrets-stores`. If bootstrap gets interrupted,
+re-run the same task, since every step is safe to repeat.
+
+## 🛠️ Day-2 operations
+
+### Changing node configuration
+
+Edit [`talos/patches/`](../talos/patches/), [`talos/nodes/`](../talos/nodes/) or
+[`talos/cluster.yaml`](../talos/cluster.yaml), then:
+
+```sh
+mise run talos:validate                        # render + validate all nodes with throwaway secrets
+mise run talos:apply-node rhea-01 --dry-run    # diff against the running node, changes nothing
+mise run talos:apply-node rhea-01              # apply; the dry run tells you if it will reboot
+```
+
+- Apply one node at a time, and wait for it to be `Ready` before moving on to the next.
+- `talos:render <node>` prints the full config.
+- `talos:apply-cluster` applies to all nodes in order, and accepts the same flags (e.g. `--dry-run`).
+- Extra arguments go straight to `talosctl apply-config`, e.g. `--mode=no-reboot` or `--mode=staged`.
+
+> [!NOTE]
+> `cluster.extraManifests`, the prometheus-operator CRDs, are only applied at bootstrap and by `talos:upgrade-k8s`.
+> After changing `prometheusOperatorVersion`, run `mise run talos:upgrade-k8s`, even at the same Kubernetes version,
+> to sync them.
+
+### Upgrading Talos
+
+1. Bump `talosVersion` in [`talos/cluster.yaml`](../talos/cluster.yaml). Renovate opens PRs for this.
+2. Keep the pinned `talosctl` in [`.mise.toml`](../.mise.toml) at the same minor or one ahead.
+3. Upgrade one node at a time:
 
     ```sh
-    task bootstrap:talos
+    mise run talos:upgrade-node rhea-01
     ```
 
-2. Push your changes to git:
+### Upgrading Kubernetes
+
+1. Bump `kubernetesVersion` in [`talos/cluster.yaml`](../talos/cluster.yaml), staying within what the running Talos
+   version supports. A Renovate rule in [`.renovaterc.json5`](../.renovaterc.json5) caps it for that reason.
+2. Run:
 
     ```sh
-    git add -A
-    git commit -m "chore: add talhelper encrypted secret :lock:"
-    git push
+    mise run talos:upgrade-k8s
     ```
 
-3. Install cilium, coredns, spegel, flux and sync the cluster to the repository state:
+### Adding a node
+
+1. Copy one of the files in [`talos/nodes/`](../talos/nodes/), named after the new node, and update its hostname, MAC
+   and IP. For a worker, add `machine: { type: worker }` to its first document and create `talos/patches/worker/`.
+2. Boot the node from the ISO, then:
 
     ```sh
-    task bootstrap:apps
+    mise run talos:apply-node <node> --insecure
+    mise run talos:gen-talosconfig    # adds the node to talosconfig
     ```
 
-4. Watch the rollout of your cluster happen:
+### Adding a secret for an app
 
-    ```sh
-    kubectl get pods --all-namespaces --watch
-    ```
+1. Create an item in the Kubernetes vault named after the app, with one field per key.
+2. Add an `ExternalSecret` next to the app's HelmRelease. See
+   [`kubernetes/apps/media/immich/app/externalsecret.yaml`](../kubernetes/apps/media/immich/app/externalsecret.yaml)
+   for an example. Then add `external-secrets-stores` to `dependsOn` in the app's `ks.yaml`.
 
-## 📣 Post installation
+## 🌐 Networking and DNS
 
-### 🌐 Public DNS
+- **Gateways:** [Envoy Gateway](../kubernetes/apps/network/envoy-gateway/) serves an `external` gateway (published
+  through the Cloudflare tunnel) and an `internal` one. To expose an app, attach an `HTTPRoute` to the matching
+  gateway in the `network` namespace.
+- **Public DNS:** [external-dns](../kubernetes/apps/network/external/external-dns/) creates Cloudflare records for
+  routes on the `external` gateway.
+- **Home DNS:** [external-dns-unifi](../kubernetes/apps/network/internal/external-dns-unifi/) and
+  [k8s-gateway](../kubernetes/apps/network/internal/k8s-gateway/) serve names for the `internal` gateway on the LAN.
 
-> [!TIP]
-> Use the `external` ingress class to make applications public to the internet.
+## 📜 Certificates
 
-The `external-dns` application created in the `networking` namespace will handle creating public DNS records. By default, `echo-server` and the `flux-webhook` are the only subdomains reachable from the public internet. In order to make additional applications public you must set set the correct ingress class name and ingress annotations like in the HelmRelease for `echo-server`.
+cert-manager issues the wildcard certificate with a DNS-01 challenge through Cloudflare. Both
+[staging and production](../kubernetes/apps/cert-manager/cert-manager/tls/) certificates are defined, and the
+gateways use production. Check their status with:
 
-### 🏠 Home DNS
+```sh
+kubectl -n cert-manager get certificates
+kubectl -n cert-manager describe certificate <name>
+```
 
-> [!TIP]
-> Use the `internal` ingress class to make applications private to your network. If you're having trouble with internal DNS resolution check out [this](https://github.com/onedr0p/cluster-template/discussions/719) GitHub discussion.
+## 🪝 GitHub webhook
 
-`k8s_gateway` will provide DNS resolution to external Kubernetes resources (i.e. points of entry to the cluster) from any device that uses your home DNS server. For this to work, your home DNS server must be configured to forward DNS queries for `${cloudflare_domain}` to `${cloudflare_dns_gateway_addr}` instead of the upstream DNS server(s) it normally uses. This is a form of **split DNS** (aka split-horizon DNS / conditional forwarding).
+Flux reconciles on push through a webhook at `flux-webhook.${SECRET_DOMAIN}`. To set it up:
 
-... Nothing working? That is expected, this is DNS after all!
-
-### 📜 Certificates
-
-> [!WARNING]
-> By default this template will deploy a wildcard certificate using the Let's Encrypt **staging environment**, which prevents you from getting rate-limited by the Let's Encrypt production servers if your cluster doesn't deploy properly (for example due to a misconfiguration).
-
-Steps to update to the Let's Encrypt **production environment**:
-
-1. In `cluster.yaml` update `cloudflare_cluster_issuer` to `production`
-2. Run `task configure`
-3. Push your changes to git:
-
-    ```sh
-    git add -A
-    git commit -m "chore: switch to le-prod :scroll:"
-    git push
-    ```
-
-4. Wait for your certificate to be created, you can check the status by running:
-
-    ```sh
-    kubectl -n cert-manager describe certificate <name>
-    ```
-
-### 🪝 Github Webhook
-
-By default Flux will periodically check your git repository for changes. In-order to have Flux reconcile on `git push` you must configure Github to send `push` events to Flux.
-
-1. Obtain the webhook path:
-
-    📍 _Hook id and path should look like `/hook/12ebd1e363c641dc3c2e430ecf3cee2b3c7a5ac9e1234506f6f5f3ce1230e123`_
+1. Get the webhook path:
 
     ```sh
     kubectl -n flux-system get receiver github-webhook --output=jsonpath='{.status.webhookPath}'
     ```
 
-2. Piece together the full URL with the webhook path appended:
-
-    ```text
-    https://flux-webhook.${cloudflare_domain}/hook/12ebd1e363c641dc3c2e430ecf3cee2b3c7a5ac9e1234506f6f5f3ce1230e123
-    ```
-
-3. Navigate to the settings of your repository on Github, under "Settings/Webhooks" press the "Add webhook" button. Fill in the webhook URL and your token from `github-push-token.txt`, Content type: `application/json`, Events: Choose Just the push event, and save.
+2. In the GitHub repository settings, add a webhook with these settings:
+   - URL: `https://flux-webhook.<your domain>` followed by the path from step 1
+   - Content type: `application/json`
+   - Secret: the `FLUX_GITHUB_WEBHOOK_TOKEN` field of the `flux` item
+   - Events: just the `push` event
 
 ## 💥 Reset
 
-There might be a situation where you want to destroy your Kubernetes cluster. The following command will reset your nodes back to maintenance mode.
+To wipe every node back to maintenance mode. This destroys the cluster.
 
 ```sh
-task talos:reset
+mise run talos:reset
 ```
 
-## 🛠️ Talos and Kubernetes Maintenance
-
-### ⚙️ Updating Talos node configuration
-
-> [!TIP]
-> Ensure you have updated `talconfig.yaml` and any patches with your updated configuration. In some cases you **not only need to apply the configuration but also upgrade talos** to apply new configuration.
-
-```sh
-# (Re)generate the Talos config
-task talos:generate-config
-# Apply the config to the node
-task talos:apply-node IP=? MODE=?
-# e.g. task talos:apply-node IP=10.10.10.10 MODE=auto
-```
-
-### ⬆️ Updating Talos and Kubernetes versions
-
-> [!TIP]
-> Ensure the `talosVersion` and `kubernetesVersion` in `talconfig.yaml` are up-to-date with the version you wish to upgrade to.
-
-```sh
-# Upgrade node to a newer Talos version
-task talos:upgrade-node IP=?
-# e.g. task talos:upgrade-node IP=10.10.10.10
-```
-
-```sh
-# Upgrade cluster to a newer Kubernetes version
-task talos:upgrade-k8s
-# e.g. task talos:upgrade-k8s
-```
-
-## 🤖 Renovate
-
-[Renovate](https://www.mend.io/renovate) is a tool that automates dependency management. It is designed to scan your repository around the clock and open PRs for out-of-date dependencies it finds. Common dependencies it can discover are Helm charts, container images, GitHub Actions, Ansible roles... even Flux itself! Merging a PR will cause Flux to apply the update to your cluster.
-
-To enable Renovate, click the 'Configure' button over at their [Github app page](https://github.com/apps/renovate) and select your repository. Renovate creates a "Dependency Dashboard" as an issue in your repository, giving an overview of the status of all updates. The dashboard has interactive checkboxes that let you do things like advance scheduling or reattempt update PRs you closed without merging.
-
-The base Renovate configuration in your repository can be viewed at [.github/renovate.json5](./.github/renovate.json5). By default it is scheduled to be active with PRs every weekend, but you can [change the schedule to anything you want](https://docs.renovatebot.com/presets-schedule), or remove it if you want Renovate to open PRs right away.
+The 1Password items are untouched, so you can rebuild by following **Building the cluster** above.
 
 ## 🐛 Debugging
 
-Below is a general guide on trying to debug an issue with an resource or application. For example, if a workload/resource is not showing up or a pod has started but in a `CrashLoopBackOff` or `Pending` state. Most of these steps do not include a way to fix the problem as the problem could be one of many different things.
+```sh
+mise run reconcile                                  # force Flux to pull the latest commit
+flux get sources git -A                             # is the repo synced?
+flux get ks -A                                      # are Kustomizations ready?
+flux get hr -A                                      # are HelmReleases ready?
+kubectl get externalsecrets -A                      # are secrets syncing from 1Password?
+kubectl -n <namespace> get pods -o wide
+kubectl -n <namespace> logs <pod> -f
+kubectl -n <namespace> describe <resource> <name>
+kubectl -n <namespace> get events --sort-by='.metadata.creationTimestamp'
+talosctl --nodes <ip> dmesg                         # node-level problems
+talosctl --nodes <ip> get machinestatus
+```
 
-1. Verify the Git Repository is up-to-date and in a ready state.
-
-    ```sh
-    flux get sources git -A
-    ```
-
-    Force Flux to sync your repository to your cluster:
-
-    ```sh
-    flux -n flux-system reconcile ks flux-system --with-source
-    ```
-
-2. Verify all the Flux kustomizations are up-to-date and in a ready state.
-
-    ```sh
-    flux get ks -A
-    ```
-
-3. Verify all the Flux helm releases are up-to-date and in a ready state.
-
-    ```sh
-    flux get hr -A
-    ```
-
-4. Do you see the pod of the workload you are debugging?
-
-    ```sh
-    kubectl -n <namespace> get pods -o wide
-    ```
-
-5. Check the logs of the pod if its there.
-
-    ```sh
-    kubectl -n <namespace> logs <pod-name> -f
-    ```
-
-6. If a resource exists try to describe it to see what problems it might have.
-
-    ```sh
-    kubectl -n <namespace> describe <resource> <name>
-    ```
-
-7. Check the namespace events
-
-    ```sh
-    kubectl -n <namespace> get events --sort-by='.metadata.creationTimestamp'
-    ```
-
-Resolving problems that you have could take some tweaking of your YAML manifests in order to get things working, other times it could be a external factor like permissions on a NFS server. If you are unable to figure out your problem see the support sections below.
-
-## 🧹 Tidy up
-
-Once your cluster is fully configured and you no longer need to run `task configure`, it's a good idea to clean up the repository by removing the [templates](./templates) directory and any files related to the templating process. This will help eliminate unnecessary clutter from the upstream template repository and resolve any "duplicate registry" warnings from Renovate.
-
-1. Tidy up your repository:
-
-    ```sh
-    task template:tidy
-    ```
-
-2. Push your changes to git:
-
-    ```sh
-    git add -A
-    git commit -m "chore: tidy up :broom:"
-    git push
-    ```
-
-## 👉 Community Support
-
-- Make a post in this repository's Github [Discussions](https://github.com/onedr0p/cluster-template/discussions).
-- Start a thread in the `#support` or `#cluster-template` channels in the [Home Operations](https://discord.gg/home-operations) Discord server.
-
-## 🙋 GitHub Sponsors Support
-
-If you're having difficulty with this project, can't find the answers you need through the community support options above, or simply want to show your appreciation while gaining deeper insights, I’m offering one-on-one paid support through GitHub Sponsors for a limited time. Payment and scheduling will be coordinated through [GitHub Sponsors](https://github.com/sponsors/onedr0p).
-
-<details>
-
-<summary>Click to expand the details</summary>
-
-<br>
-
-- **Rate**: $50/hour (no longer than 2 hours / day).
-- **What’s Included**: Assistance with deployment, debugging, or answering questions related to this project.
-- **What to Expect**:
-  1. Sessions will focus on specific questions or issues you are facing.
-  2. I will provide guidance, explanations, and actionable steps to help resolve your concerns.
-  3. Support is limited to this project and does not extend to unrelated tools or custom feature development.
-
-</details>
-
-## ❔ What's next
-
-The cluster is your oyster (or something like that). Below are some optional considerations you might want to review.
-
-### DNS
-
-Instead of using [k8s_gateway](https://github.com/ori-edge/k8s_gateway) to provide DNS for your applications you might want to check out [external-dns](https://github.com/kubernetes-sigs/external-dns), it has wide support for many different providers such as [Pi-hole](https://github.com/kubernetes-sigs/external-dns/blob/master/docs/tutorials/pihole.md), [UniFi](https://github.com/kashalls/external-dns-unifi-webhook), [Adguard Home](https://github.com/muhlba91/external-dns-provider-adguard), [Bind](https://github.com/kubernetes-sigs/external-dns/blob/master/docs/tutorials/rfc2136.md) and more.
-
-### Storage
-
-You might find you need persistent storage for your workloads with features like replicated storage or to connect to a NFS/SMB/iSCSI server. If you need any of those features be sure to check out the projects like [rook-ceph](https://github.com/rook/rook), [longhorn](https://github.com/longhorn/longhorn), [openebs](https://github.com/openebs/openebs), [democratic-csi](https://github.com/democratic-csi/democratic-csi), [csi-driver-nfs](https://github.com/kubernetes-csi/csi-driver-nfs), [csi-driver-smb](https://github.com/kubernetes-csi/csi-driver-smb)
-or [synology-csi](https://github.com/SynologyOpenSource/synology-csi).
-
-### Community Repositories
-
-Community member [@whazor](https://github.com/whazor) created [Kubesearch](https://kubesearch.dev) to allow searching Flux HelmReleases across Github and Gitlab repositories with the `kubesearch` topic.
-
-## 🙌 Related Projects
-
-If this repo is too hot to handle or too cold to hold check out these following projects.
-
-- [ajaykumar4/cluster-template](https://github.com/ajaykumar4/cluster-template) - _A template for deploying a Talos Kubernetes cluster including Argo for GitOps_
-- [khuedoan/homelab](https://github.com/khuedoan/homelab) - _Fully automated homelab from empty disk to running services with a single command._
-- [ricsanfre/pi-cluster](https://github.com/ricsanfre/pi-cluster) - _Pi Kubernetes Cluster. Homelab kubernetes cluster automated with Ansible and FluxCD_
-- [techno-tim/k3s-ansible](https://github.com/techno-tim/k3s-ansible) - _The easiest way to bootstrap a self-hosted High Availability Kubernetes cluster. A fully automated HA k3s etcd install with kube-vip, MetalLB, and more. Build. Destroy. Repeat._
-
-## ⭐ Stargazers
-
-<div align="center">
-
-<a href="https://star-history.com/#onedr0p/cluster-template&Date">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=onedr0p/cluster-template&type=Date&theme=dark" />
-    <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=onedr0p/cluster-template&type=Date" />
-    <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=onedr0p/cluster-template&type=Date" />
-  </picture>
-</a>
-
-</div>
-
-## 🤝 Thanks
-
-Big shout out to all the contributors, sponsors and everyone else who has helped on this project.
+If an ExternalSecret isn't syncing, check that its 1Password item exists in the Kubernetes vault with the expected
+title and field labels. Then check `kubectl get clustersecretstore onepassword-connect`.

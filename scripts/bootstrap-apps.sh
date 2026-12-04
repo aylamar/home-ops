@@ -82,33 +82,34 @@ function apply_configmaps() {
     done
 }
 
-# SOPS secrets to be applied before the helmfile charts are installed
-function apply_sops_secrets() {
+# Secrets rendered from 1Password with `op inject`, applied before the helmfile charts are installed.
+# ESO takes them over once it is running; these only exist so Flux and ESO can start.
+function apply_secrets() {
     log debug "Applying secrets"
 
-    local -r secrets=(
-        "${ROOT_DIR}/bootstrap/github-deploy-key.sops.yaml"
-        "${ROOT_DIR}/kubernetes/components/common/cluster-secrets.sops.yaml"
-        "${ROOT_DIR}/kubernetes/components/common/sops-age.sops.yaml"
-    )
+    local -r secrets_dir="${ROOT_DIR}/bootstrap/secrets"
+    local rendered
 
-    for secret in "${secrets[@]}"; do
-        if [ ! -f "${secret}" ]; then
-            log warn "File does not exist" "file=${secret}"
-            continue
-        fi
+    # 1Password Connect credentials, needed before ESO can read anything from 1Password
+    if ! rendered=$(op inject < "${secrets_dir}/onepassword-connect.yaml"); then
+        log error "Failed to render secret from 1Password" "resource=onepassword-connect-secret"
+    fi
+    if kubectl apply --server-side --filename - <<<"${rendered}" &>/dev/null; then
+        log info "Secret resource applied successfully" "resource=onepassword-connect-secret"
+    else
+        log error "Failed to apply secret resource" "resource=onepassword-connect-secret"
+    fi
 
-        # Check if the secret resources are up-to-date
-        if sops exec-file "${secret}" "kubectl --namespace flux-system diff --filename {}" &>/dev/null; then
-            log info "Secret resource is up-to-date" "resource=$(basename "${secret}" ".sops.yaml")"
-            continue
-        fi
-
-        # Apply secret resources
-        if sops exec-file "${secret}" "kubectl --namespace flux-system apply --server-side --filename {}" &>/dev/null; then
-            log info "Secret resource applied successfully" "resource=$(basename "${secret}" ".sops.yaml")"
+    # Flux postBuild substitution variables, needed in every namespace that holds Flux Kustomizations
+    if ! rendered=$(op inject < "${secrets_dir}/cluster-secrets.yaml"); then
+        log error "Failed to render secret from 1Password" "resource=cluster-secrets"
+    fi
+    for app in "${ROOT_DIR}/kubernetes/apps"/*/; do
+        namespace=$(basename "${app}")
+        if kubectl --namespace "${namespace}" apply --server-side --filename - <<<"${rendered}" &>/dev/null; then
+            log info "Secret resource applied successfully" "resource=cluster-secrets" "namespace=${namespace}"
         else
-            log error "Failed to apply secret resource" "resource=$(basename "${secret}" ".sops.yaml")"
+            log error "Failed to apply secret resource" "resource=cluster-secrets" "namespace=${namespace}"
         fi
     done
 }
@@ -131,13 +132,13 @@ function apply_helm_releases() {
 }
 
 function main() {
-    check_cli helmfile kubectl kustomize sops talhelper yq
+    check_cli helmfile kubectl kustomize op yq
 
     # Apply resources and Helm releases
     wait_for_nodes
     apply_namespaces
     apply_configmaps
-    apply_sops_secrets
+    apply_secrets
     apply_helm_releases
 
     log info "Congrats! The cluster is bootstrapped and Flux is syncing the Git repository"

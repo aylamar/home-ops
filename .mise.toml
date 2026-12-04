@@ -1,7 +1,8 @@
+min_version = "2026.11.0"
+
 [env]
 _.python.venv = { path = "{{config_root}}/.venv", create = true }
 KUBECONFIG = "{{config_root}}/kubeconfig"
-SOPS_AGE_KEY_FILE = "{{config_root}}/age.key"
 TALOSCONFIG = "{{config_root}}/talos/clusterconfig/talosconfig"
 BOOTSTRAP_DIR = "{{config_root}}/bootstrap"
 KUBERNETES_DIR = "{{config_root}}/kubernetes"
@@ -9,27 +10,37 @@ ROOT_DIR = "{{config_root}}"
 SCRIPTS_DIR = "{{config_root}}/scripts"
 TALOS_DIR = "{{config_root}}/talos"
 
+[tools]
+# talosctl renders, validates and applies the machine config, so it is the one tool pinned.
+# Keep it at the cluster's Talos minor or one ahead (talos/cluster.yaml talosVersion).
+talosctl = "1.14.7"
+
+python = "latest"
+uv = "latest"
+cloudflared = "latest"
+cue = "latest"
+flux2 = "latest"
+gh = "latest"
+helm = "latest"
+helmfile = "latest"
+jq = "latest"
+kubeconform = "latest"
+kubectl = "latest"
+kustomize = "latest"
+yq = "latest"
+# CI installs this by name (.github/workflows/ci.yaml), keep the two in sync
+"aqua:home-operations/flate" = "latest"
+
+[task_config]
+includes = [
+  ".mise/tasks/bootstrap.toml",
+  ".mise/tasks/talos.toml",
+]
+
 [tasks.deps]
 description = "Install Python dependencies"
 run = "uv pip install -r requirements.txt"
 
-[tools]
-python = "3.15.2"
-uv = "0.13.12"
-"aqua:budimanjojo/talhelper" = "3.1.17"
-"aqua:cli/cli" = "2.106.0"
-"aqua:cloudflare/cloudflared" = "2026.11.2"
-"aqua:cue-lang/cue" = "0.18.0"
-"aqua:FiloSottile/age" = "1.4.0"
-"aqua:home-operations/flate" = "0.8.2"
-"aqua:fluxcd/flux2" = "2.10.1"
-"aqua:getsops/sops" = "3.13.3"
-"aqua:go-task/task" = "3.55.0"
-"aqua:helm/helm" = "4.3.2"
-"aqua:helmfile/helmfile" = "1.8.6"
-jq = "1.8.2"
-kustomize = "5.8.3"
-kubectl = "1.37.3"
-"aqua:mikefarah/yq" = "4.54.3"
-"aqua:siderolabs/talos" = "1.14.7"
-"aqua:yannh/kubeconform" = "0.8.0"
+[tasks.reconcile]
+description = "Force Flux to pull in changes from your Git repository"
+run = "flux --namespace flux-system reconcile kustomization flux-system --with-source"

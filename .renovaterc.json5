@@ -18,9 +18,6 @@
   schedule: [
     'every weekend',
   ],
-  ignorePaths: [
-    '**/*.sops.*',
-  ],
   flux: {
     managerFilePatterns: [
       '/(^|/)kubernetes/.+\\.ya?ml(?:\\.j2)?$/',

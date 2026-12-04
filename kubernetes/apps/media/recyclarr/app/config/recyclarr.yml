@@ -1,4 +1,4 @@
-# yaml-language-server: $schema=https://schemas.recyclarr.dev/v8/config-schema.json
+# yaml-language-server: $schema=https://schemas.recyclarr.dev/v9/config-schema.json
 
 # Guide-backed profiles from the TRaSH Guides, based on the official recyclarr config-templates.
 # Include templates were removed upstream, see https://recyclarr.dev/guide/cf-groups/

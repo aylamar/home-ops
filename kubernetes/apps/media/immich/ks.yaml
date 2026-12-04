@@ -24,7 +24,7 @@ spec:
     labels:
       app.kubernetes.io/name: *app
   healthChecks:
-    - apiVersion: helm.toolkit.fluxcd.io/v2beta1
+    - apiVersion: helm.toolkit.fluxcd.io/v2
       kind: HelmRelease
       name: immich-server
       namespace: *namespace

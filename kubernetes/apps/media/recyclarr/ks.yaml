@@ -19,7 +19,7 @@ spec:
     labels:
       app.kubernetes.io/name: &app recyclarr
   healthChecks:
-    - apiVersion: helm.toolkit.fluxcd.io/v2beta1
+    - apiVersion: helm.toolkit.fluxcd.io/v2
       kind: HelmRelease
       name: *app
       namespace: *namespace

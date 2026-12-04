@@ -49,3 +49,9 @@ spec:
       ui:
         enabled: true
         rollOutPods: true
+      tls:
+        auto:
+          # The default "helm" method reuses its certificates on every upgrade, so they expire after a year.
+          # certgen's CronJob regenerates them on this schedule instead.
+          method: cronJob
+          schedule: "0 0 1 */4 *"

@@ -1,0 +1,40 @@
+---
+# yaml-language-server: $schema=https://kubernetes-schemas.pages.dev/monitoring.coreos.com/alertmanagerconfig_v1alpha1.json
+apiVersion: monitoring.coreos.com/v1alpha1
+kind: AlertmanagerConfig
+metadata:
+  # Referenced by alertmanagerSpec.alertmanagerConfiguration in the HelmRelease, so its routes apply cluster-wide.
+  name: alertmanager
+spec:
+  route:
+    receiver: "null"
+    groupBy: ["alertname", "namespace"]
+    groupWait: 1m
+    groupInterval: 10m
+    repeatInterval: 12h
+    routes:
+      # Watchdog and InfoInhibitor always fire by design, and info alerts are too noisy to post.
+      - receiver: discord
+        matchers:
+          - name: severity
+            value: warning|critical
+            matchType: =~
+  inhibitRules:
+    # A critical alert silences the matching warning.
+    - sourceMatch:
+        - name: severity
+          value: critical
+          matchType: =
+      targetMatch:
+        - name: severity
+          value: warning
+          matchType: =
+      equal: ["alertname", "namespace"]
+  receivers:
+    - name: "null"
+    - name: discord
+      discordConfigs:
+        - apiURL:
+            name: alertmanager-secret
+            key: ALERTMANAGER_DISCORD_WEBHOOK
+          sendResolved: true

@@ -17,5 +17,10 @@ spec:
     namespace: flux-system
   wait: false
   prune: true
+  healthChecks:
+    - apiVersion: helm.toolkit.fluxcd.io/v2
+      kind: HelmRelease
+      name: *app
+      namespace: *namespace
   interval: 30m
   timeout: 5m

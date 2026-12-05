@@ -48,6 +48,18 @@ spec:
         urlPrefix: /
         ssl: false
         prometheusEndpoint: http://prometheus-operated.observability.svc.cluster.local:9090
+      healthCheck:
+        # Warnings that remain while the CSI keys stay on the old "aes" type (see security.cephx.csi).
+        # Unmute them once every key is aes256k.
+        muteHealthWarning:
+          AUTH_INSECURE_ROTATING_SERVICE_KEY_TYPE: # clears by itself 2-3h after a daemon key rotation
+            policy: mute
+          AUTH_INSECURE_CLIENT_KEY_TYPE:
+            policy: mute
+          AUTH_INSECURE_KEYS_ALLOWED:
+            policy: mute
+          AUTH_INSECURE_KEYS_CREATABLE:
+            policy: mute
       mgr:
         modules:
           - name: insights
@@ -60,6 +72,17 @@ spec:
         provider: host
         connections:
           requireMsgr2: true
+      # CVE-2025-30156: rotate cephx keys to aes256k.
+      # https://rook.io/docs/rook/latest/Storage-Configuration/Advanced/cephx-key-rotation/
+      security:
+        cephx:
+          daemon:
+            # Bump keyGeneration to rotate again. Restarts mons, mgrs, OSDs and MDS one at a time.
+            keyRotationPolicy: KeyGeneration
+            keyGeneration: 2
+          csi:
+            # PVC mounts use the node kernel, which needs Linux 7.0+ for aes256k (Talos 1.13 ships 6.18).
+            keyType: aes
       storage:
         useAllNodes: false
         useAllDevices: false

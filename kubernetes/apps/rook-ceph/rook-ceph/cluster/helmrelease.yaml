@@ -27,6 +27,10 @@ spec:
     monitoring:
       enabled: true
       createPrometheusRules: true
+      prometheusRuleOverrides:
+        # Duplicates kube-prometheus-stack's NodeFilesystem* alerts, and false-fires on short-lived node-exporter series.
+        CephNodeDiskspaceWarning:
+          disabled: true
     toolbox:
       enabled: true
     cephClusterSpec:

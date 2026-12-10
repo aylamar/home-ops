@@ -13,7 +13,7 @@ TALOS_DIR = "{{config_root}}/talos"
 [tools]
 # talosctl renders, validates and applies the machine config, so it is the one tool pinned.
 # Keep it at the cluster's Talos minor or one ahead (talos/cluster.yaml talosVersion).
-talosctl = "1.14.7"
+talosctl = "1.14.8"
 
 python = "latest"
 uv = "latest"

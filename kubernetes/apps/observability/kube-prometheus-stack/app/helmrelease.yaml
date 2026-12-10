@@ -30,6 +30,22 @@ spec:
       retries: 3
   uninstall:
     keepHistory: false
+  # Drop chart dashboards that duplicate ones provisioned by the grafana HelmRelease
+  # (CoreDNS, API server, Prometheus, Node Exporter Full) or don't apply (single cluster).
+  # Disabling coreDns/kubeApiServer instead would also remove their scraping.
+  postRenderers:
+    - kustomize:
+        patches:
+          - target:
+              version: v1
+              kind: ConfigMap
+              name: kube-prometheus-stack-(k8s-coredns|apiserver|prometheus|k8s-resources-multicluster|nodes)
+            patch: |
+              $patch: delete
+              apiVersion: v1
+              kind: ConfigMap
+              metadata:
+                name: unused
   values:
     crds:
       enabled: false
@@ -93,6 +109,12 @@ spec:
               resources:
                 requests:
                   storage: 64Gi
+    nodeExporter:
+      operatingSystems:
+        aix:
+          enabled: false
+        darwin:
+          enabled: false
     prometheus-node-exporter:
       fullnameOverride: node-exporter
       prometheus:

@@ -21,6 +21,21 @@ spec:
     cleanupOnFail: true
     remediation:
       retries: 3
+  # Hubble DNS/L7 HTTP metrics only populate through the L7 proxy (needs L7 CiliumNetworkPolicies,
+  # which this cluster has none of), so these dashboards are always empty.
+  postRenderers:
+    - kustomize:
+        patches:
+          - target:
+              version: v1
+              kind: ConfigMap
+              name: hubble-(dns-namespace|l7-http-metrics-by-workload)
+            patch: |
+              $patch: delete
+              apiVersion: v1
+              kind: ConfigMap
+              metadata:
+                name: unused
   valuesFrom:
     - kind: ConfigMap
       name: cilium-values

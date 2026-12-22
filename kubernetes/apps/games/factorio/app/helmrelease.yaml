@@ -41,7 +41,7 @@ spec:
               GENERATE_NEW_SAVE: true
             image:
               repository: ronsonm/factorio # should swap back to factoriotools/factorio once thet fix their key
-              tag: stable@sha256:7083603a0fed1977f7389ab40aeabe4005507631b28ee7403e302199aa3d2b8d
+              tag: stable@sha256:73edb17a6e9a680f5aada4b2a70c953771477724e9206647f682182fb272cdae
             resources:
               requests:
                 memory: 8000m

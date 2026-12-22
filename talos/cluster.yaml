@@ -6,7 +6,7 @@ endpoint: https://192.168.10.100:6443
 # Talos Image Factory installer for this cluster's schematic (https://factory.talos.dev)
 installerImage: factory.talos.dev/installer/c4bb4fd007801d9db1492d85067f5624d9df03e6b27ac61e5bed9837dea5cb99
 # renovate: datasource=docker depName=ghcr.io/siderolabs/installer
-talosVersion: v1.13.13
+talosVersion: v1.13.14
 # renovate: datasource=docker depName=ghcr.io/siderolabs/kubelet
 kubernetesVersion: v1.36.8
 # renovate: datasource=github-releases depName=prometheus-operator/prometheus-operator

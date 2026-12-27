@@ -6,7 +6,7 @@ metadata:
 spec:
   instances: 3
   # VectorChord-enabled PostgreSQL for Immich 3.0+ (migrated from pgvecto.rs)
-  imageName: ghcr.io/tensorchord/cloudnative-vectorchord:16.14
+  imageName: ghcr.io/tensorchord/cloudnative-vectorchord:18.6-1.1.1
   # imageName: ghcr.io/cloudnative-pg/postgresql:16.2
   primaryUpdateStrategy: unsupervised
   superuserSecret:
@@ -44,7 +44,7 @@ spec:
       endpointURL: http://192.168.10.42:9000/
       # Note: serverName version needs to be inccemented
       # when recovering from an existing cnpg cluster
-      serverName: &currentCluster postgres-v4
+      serverName: &currentCluster postgres-v5
       s3Credentials:
         accessKeyId:
           name: cloudnative-pg-secret

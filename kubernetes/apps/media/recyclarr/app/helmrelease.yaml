@@ -104,6 +104,23 @@ spec:
             port: 7982
           management:
             port: *management
+    route:
+      app:
+        annotations:
+          gethomepage.dev/enabled: "true"
+          gethomepage.dev/group: Downloads
+          gethomepage.dev/name: Recyclarr
+          gethomepage.dev/icon: recyclarr.svg
+          gethomepage.dev/description: TRaSH Guides sync
+        hostnames: ["recyclarr.${SECRET_DOMAIN}"]
+        parentRefs:
+          - name: internal
+            namespace: network
+            sectionName: https
+        rules:
+          - backendRefs:
+              - identifier: app
+                port: http
     serviceMonitor:
       app:
         service:

@@ -32,35 +32,27 @@ spec:
       memory: 2048Mi
   monitoring:
     enablePodMonitor: true
-  backup:
-    retentionPolicy: 14d
-    barmanObjectStore: &barmanObjectStore
-      data:
-        compression: bzip2
-      wal:
-        compression: bzip2
-        maxParallel: 4
-      destinationPath: s3://cloudnative-pg/
-      endpointURL: http://192.168.10.42:9000/
-      # Note: serverName version needs to be inccemented
-      # when recovering from an existing cnpg cluster
-      serverName: &currentCluster postgres-v5
-      s3Credentials:
-        accessKeyId:
-          name: cloudnative-pg-secret
-          key: s3_access_key
-        secretAccessKey:
-          name: cloudnative-pg-secret
-          key: s3_secret_access_key
+  plugins:
+    - name: &barmanPlugin barman-cloud.cloudnative-pg.io
+      isWALArchiver: true
+      parameters:
+        barmanObjectName: &objectStore minio
+        # Note: serverName version needs to be incremented when recovering
+        # from an existing cnpg cluster, or on a major postgres upgrade
+        serverName: postgres-v5
+  # Note: bootstrap and externalClusters are only used when the cluster is
+  # created. They restore from the newest archive, so bump the plugin
+  # serverName above before recreating the cluster
   bootstrap:
     recovery:
-      source: &previousCluster postgres-v3
-  # Note: externalClusters is needed when recovering from an existing cnpg cluster
+      source: &previousCluster postgres-v5
   externalClusters:
     - name: *previousCluster
-      barmanObjectStore:
-        <<: *barmanObjectStore
-        serverName: *previousCluster
+      plugin:
+        name: *barmanPlugin
+        parameters:
+          barmanObjectName: *objectStore
+          serverName: *previousCluster
   inheritedMetadata:
     annotations:
       kyverno.io/exclude: "true"

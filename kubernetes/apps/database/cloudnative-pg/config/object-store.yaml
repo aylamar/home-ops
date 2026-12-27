@@ -1,0 +1,30 @@
+---
+apiVersion: barmancloud.cnpg.io/v1
+kind: ObjectStore
+metadata:
+  name: minio
+spec:
+  retentionPolicy: 14d
+  # Note: serverName is not allowed here, it is a plugin parameter in cluster.yaml
+  configuration:
+    data:
+      compression: bzip2
+    wal:
+      compression: bzip2
+      maxParallel: 4
+    destinationPath: s3://cloudnative-pg/
+    endpointURL: http://192.168.10.42:9000/
+    s3Credentials:
+      accessKeyId:
+        name: cloudnative-pg-secret
+        key: s3_access_key
+      secretAccessKey:
+        name: cloudnative-pg-secret
+        key: s3_secret_access_key
+  instanceSidecarConfiguration:
+    resources:
+      requests:
+        cpu: 50m
+        memory: 128Mi
+      limits:
+        memory: 1Gi

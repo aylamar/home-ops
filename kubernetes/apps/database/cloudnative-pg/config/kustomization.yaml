@@ -5,6 +5,7 @@ kind: Kustomization
 resources:
   - ./cluster.yaml
   - ./externalsecret.yaml
+  - ./object-store.yaml
   - ./prometheus-rule.yaml
   - ./scheduled-backup.yaml
   - ./service.yaml

@@ -9,6 +9,6 @@ spec:
   layerSelector:
     mediaType: application/vnd.cncf.helm.chart.content.v1.tar+gzip
     operation: copy
-  url: oci://codeberg.org/k8s-gateway/charts/k8s-gateway
+  url: oci://codefloe.com/k8s-gateway/charts/k8s-gateway
   ref:
     tag: 4.0.1
